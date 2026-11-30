@@ -6,11 +6,11 @@
 
 ## MVP / PoC
 
-- [ ] Kamera-Freigabe, MediaPipe Face Landmarker (Blendshape `mouthSmile`)
-- [ ] 3 s Kalibrierung auf neutrales Gesicht
-- [ ] Zufällige Katzen-Gags aus Emoji/CSS-Animationen mit WebAudio-Geräuschen
-- [ ] Lächeln über Schwelle → «Verloren» mit Zeit
-- [ ] Highscore lokal
+- [x] Kamera-Freigabe, MediaPipe Face Landmarker (Blendshape `mouthSmile`)
+- [x] 3 s Kalibrierung auf neutrales Gesicht
+- [x] Zufällige Katzen-Gags aus Emoji/CSS-Animationen mit WebAudio-Geräuschen
+- [x] Lächeln über Schwelle → «Verloren» mit Zeit
+- [x] Highscore lokal
 
 **Fertig, wenn** Das Spiel erkennt ein Lächeln zuverlässig und stoppt.
 
@@ -35,8 +35,8 @@ Den Inhalt von [`PROMPT.md`](PROMPT.md) in Claude, ChatGPT oder ein anderes Mode
 
 ## Log
 
-- Modell(e):
-- Aktive Prompting-Zeit:
-- Von Hand korrigiert:
-- Bester Prompt:
+- Modell(e): Vibe Code (mistral-large-4-0), umgesetzt auf Basis von PROMPT.md
+- Aktive Prompting-Zeit: 1 Session
+- Von Hand korrigiert: nein
+- Bester Prompt: PROMPT.md unverändert
 - Link: https://24times26.github.io/05-lach-nicht/
