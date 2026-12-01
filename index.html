@@ -2,7 +2,7 @@
 <html lang="de-CH">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lach nicht! · Tür 5 · 24times26</title>
 <style>
   :root { --bg:#0f172a; --fg:#e2e8f0; --mut:#94a3b8; --acc:#fbbf24; --bad:#f87171; --ok:#4ade80; }
@@ -43,6 +43,24 @@
     border-radius:50%; animation:spin 1s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
 </style>
+<style>
+:root { --bg:#151320; --fg:#fff8f0; --mut:#d9cddd; --acc:#ffca65; --bad:#ffb4b0; }
+#overlay { background:radial-gradient(ellipse at top,#34203c,#151320 70%); padding:max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); overflow:auto; justify-content:safe center; }
+#overlay h1 { font-size:clamp(2.25rem,8vw,4.5rem); line-height:1; }
+#overlay .logo { font-size:clamp(2rem,12vh,5rem); }
+#hud { top:max(12px,env(safe-area-inset-top)); left:max(12px,env(safe-area-inset-left)); right:max(12px,env(safe-area-inset-right)); }
+#smileBarWrap { bottom:max(12px,env(safe-area-inset-bottom)); left:max(12px,env(safe-area-inset-left)); right:max(12px,env(safe-area-inset-right)); background:#151320; border-radius:14px; padding:10px 12px; }
+#time { font-size:clamp(1rem,4vw,1.55rem); font-variant-numeric:tabular-nums; }
+.sound { min-height:44px; display:flex; gap:8px; align-items:center; cursor:pointer; }
+.sound input { accent-color:var(--acc); }
+@media (prefers-reduced-motion:reduce) { .gag { animation-name:appear; } }
+@keyframes appear { 0%,100% { opacity:0; } 15%,85% { opacity:1; } }
+</style>
+<style>
+:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+button:where(:not([disabled])) { min-height: 44px; min-width: 44px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+</style>
 </head>
 <body>
 <div id="app">
@@ -50,7 +68,7 @@
     <video id="cam" playsinline muted></video>
     <div id="hud">
       <div class="pill" id="time">0.0 s</div>
-      <div class="pill" id="best">Best: –</div>
+      <div class="pill" id="best">Rekord: –</div>
     </div>
     <div id="smileBarWrap">
       <div id="smileBarLabel">Lach-Meter (weisse Markierung = Schwelle)</div>
@@ -59,10 +77,11 @@
     <div id="overlay">
       <div class="logo">😹</div>
       <h1>Lach nicht!</h1>
-      <p id="ovText">Katzen-Chaos incoming. Wer zuerst lacht, verliert. 3 s Kalibrierung auf dein neutrales Gesicht – dann wird’s ernst.</p>
-      <div id="loading" class="hidden"><div class="spinner"></div><div id="loadMsg">Modell lädt …</div></div>
+      <p id="ovText">Halte dein Gesicht drei Sekunden neutral. Danach versuchen die Katzen, dich zum Lachen zu bringen. Das Kamerabild bleibt auf deinem Gerät.</p>
+      <div id="loading" class="hidden" role="status"><div class="spinner"></div><div id="loadMsg">Modell lädt …</div></div>
       <div class="row"><button id="startBtn">Kamera starten</button></div>
-      <div id="err"></div>
+      <label class="sound"><input id="mute" type="checkbox"> Ohne Ton spielen</label>
+      <div id="err" role="alert"></div>
     </div>
   </div>
 </div>
@@ -75,18 +94,47 @@ const GAGS = ['🐱','😹','😸','🙀','😾','😻','🐈','🦁'];
 let landmarker = null, audio = null, running = false, calib = false;
 let baseSum = 0, baseN = 0, threshold = 0.3, smile = 0;
 let startT = 0, rafId = 0, gagTimer = 0, lastT = 0;
+let stream = null, attempt = 0, lastVideo = -1, smileSince = null, missingSince = null;
+const mute = $("#mute");
 const BEST_KEY = 'lachNichtBest';
-const savedBest = localStorage.getItem(BEST_KEY);
-bestEl.textContent = 'Best: ' + (savedBest ? (+savedBest).toFixed(1) + ' s' : '–');
+let best = 0;
+try {
+  const saved = Number(localStorage.getItem(BEST_KEY));
+  if (Number.isFinite(saved) && saved > 0) best = saved;
+} catch {}
+renderBest();
+function renderBest() {
+  bestEl.textContent = 'Rekord: ' + (best ? best.toFixed(1) + ' s' : '–');
+}
+function stop() {
+  attempt++;
+  running = false;
+  cancelAnimationFrame(rafId);
+  clearInterval(gagTimer);
+  if (stream) stream.getTracks().forEach(track => track.stop());
+  stream = null;
+  video.srcObject = null;
+  document.querySelectorAll('.gag').forEach(gag => gag.remove());
+}
+function fail(message) {
+  stop();
+  overlay.classList.remove('hidden');
+  loading.classList.add('hidden');
+  overlay.querySelector('h1').textContent = 'Lach nicht!';
+  ovText.textContent = 'Starte eine neue Runde, sobald du bereit bist.';
+  startBtn.textContent = 'Erneut versuchen';
+  startBtn.disabled = false;
+  showErr(message);
+}
 
 function showErr(msg) { errBox.textContent = msg; }
 function ensureAudio() {
   if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
-  if (audio && audio.state === 'suspended') audio.resume();
+  if (audio && audio.state === 'suspended') audio.resume().catch(() => {});
   return audio;
 }
 function gagSound() {
-  const ac = ensureAudio(); if (!ac) return;
+  const ac = audio; if (!ac || ac.state !== 'running' || mute.checked) return;
   const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
   o.type = 'sawtooth';
   o.frequency.setValueAtTime(500 + Math.random() * 200, t);
@@ -111,83 +159,146 @@ function spawnGag() {
 }
 async function loadModel() {
   loading.classList.remove('hidden');
-  loadMsg.textContent = 'MediaPipe-Modell lädt …';
   const { FilesetResolver, FaceLandmarker } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
   const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-  loadMsg.textContent = 'Gesichtserkennung wird vorbereitet …';
-  landmarker = await FaceLandmarker.createFromOptions(vision, {
+  return FaceLandmarker.createFromOptions(vision, {
     baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task' },
-    runningMode: 'VIDEO', numFaces: 1
+    runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true
   });
-  loading.classList.add('hidden');
 }
+let modelPromise;
 async function start() {
-  showErr(''); startBtn.disabled = true;
+  const session = ++attempt;
+  showErr('');
+  if (!mute.checked) ensureAudio();
+  startBtn.disabled = true;
+  loading.classList.remove('hidden');
+  loadMsg.textContent = 'Kamerafreigabe wird erwartet …';
+  let phase = 'camera';
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
-    video.srcObject = stream;
-    await video.play();
-  } catch (e) {
-    showErr('Kamera nicht verfügbar: ' + (e && e.name === 'NotAllowedError' ? 'Bitte Kamera-Freigabe erlauben und neu starten.' : 'Technischer Fehler (' + (e && e.message || e) + ').'));
-    startBtn.disabled = false; return;
-  }
-  try { await loadModel(); } catch (e) {
-    showErr('Modell konnte nicht geladen werden (Netzwerk prüfen): ' + (e && e.message || e));
-    startBtn.disabled = false; return;
-  }
-  overlay.classList.add('hidden');
-  calib = true; baseSum = 0; baseN = 0; startT = performance.now(); running = true;
-  lastT = performance.now();
-  gagTimer = setInterval(spawnGag, 1400);
-  rafId = requestAnimationFrame(loop);
-}
-function loop() {
-  if (!running) return;
-  const now = performance.now();
-  if (now - lastT > 33 && landmarker) {
-    lastT = now;
-    try {
-      const res = landmarker.detectForVideo(video, now);
-      if (res.faceBlendshapes && res.faceBlendshapes.length) {
-        const bs = res.faceBlendshapes[0].categories;
-        const l = bs.find(c => c.categoryName === 'mouthSmileLeft');
-        const r = bs.find(c => c.categoryName === 'mouthSmileRight');
-        smile = ((l ? l.score : 0) + (r ? r.score : 0)) / 2;
-      }
-    } catch (e) { /* Frame überspringen */ }
-  }
-  const el = (now - startT) / 1000;
-  fill.style.width = Math.min(100, smile * 100) + '%';
-  if (calib) {
-    baseSum += smile; baseN++;
-    const c = 3 - el;
-    if (el >= 3) {
-      calib = false;
-      const mean = baseN ? baseSum / baseN : 0.1;
-      threshold = Math.max(0.28, mean + 0.15);
-      mark.style.left = Math.min(95, threshold * 100) + '%';
-      startT = now;
-    } else {
-      timeEl.textContent = 'Kalibrierung ' + Math.max(0, c).toFixed(1) + ' s';
+    if (!navigator.mediaDevices?.getUserMedia) {
+      fail('Öffne das Spiel über HTTPS in einem Browser mit Kamerazugriff.');
+      return;
     }
-  } else {
-    timeEl.textContent = el.toFixed(1) + ' s';
-    if (smile > threshold) { lose(el); return; }
+    const camera = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 480 }, frameRate: { ideal: 24 } }, audio: false
+    });
+    if (session !== attempt) { camera.getTracks().forEach(track => track.stop()); return; }
+    stream = camera;
+    camera.getVideoTracks().forEach(track => track.addEventListener('ended', () => {
+      if (session === attempt) fail('Die Kamera wurde getrennt. Prüfe die Verbindung und starte erneut.');
+    }));
+    video.srcObject = camera;
+    await video.play();
+    if (session !== attempt) return;
+    phase = 'model';
+    loadMsg.textContent = 'Gesichtserkennung lädt …';
+    if (!modelPromise) {
+      const pending = loadModel();
+      modelPromise = pending;
+      pending.catch(() => { if (modelPromise === pending) modelPromise = null; });
+    }
+    const pending = modelPromise;
+    let timeout;
+    try {
+      landmarker = await Promise.race([pending, new Promise((_, reject) => {
+        timeout = setTimeout(() => {
+          if (modelPromise === pending) {
+            modelPromise = null;
+            pending.then(model => { try { model.close(); } catch {} }, () => {});
+          }
+          reject(new Error('Model timeout'));
+        }, 20000);
+      })]);
+    } finally { clearTimeout(timeout); }
+    if (session !== attempt) return;
+    loading.classList.add('hidden');
+    overlay.classList.add('hidden');
+    calib = true; baseSum = 0; baseN = 0; startT = 0; running = true;
+    lastT = performance.now(); lastVideo = -1; smileSince = null; missingSince = null;
+    fill.style.width = '0%';
+    rafId = requestAnimationFrame(loop);
+  } catch (error) {
+    if (session !== attempt) return;
+    fail(phase === 'model' ? 'Gesichtserkennung konnte nicht laden. Prüfe die Internetverbindung und versuche es erneut.'
+      : error.name === 'NotAllowedError' ? 'Erlaube den Kamerazugriff in den Website-Einstellungen und versuche es erneut.'
+      : 'Keine Kamera verfügbar. Prüfe, ob sie verbunden und frei ist.');
   }
+}
+function loop(now) {
+  if (!running) return;
   rafId = requestAnimationFrame(loop);
+  if (now - lastT < 48) return;
+  const stalled = now - lastT;
+  if (video.readyState < 2 || video.currentTime === lastVideo) {
+    if (stalled > 3000) fail('Das Kamerabild steht still. Starte die Runde erneut.');
+    return;
+  }
+  lastT = now;
+  lastVideo = video.currentTime;
+  let shapes;
+  try { shapes = landmarker.detectForVideo(video, now).faceBlendshapes?.[0]?.categories; }
+  catch { fail('Das Kamerabild konnte nicht ausgewertet werden. Starte die Runde erneut.'); return; }
+  if (!shapes) {
+    fill.style.width = '0%';
+    smileSince = null;
+    missingSince ??= now;
+    timeEl.textContent = 'Gesicht ins Bild halten';
+    if (calib) { startT = 0; baseN = 0; baseSum = 0; }
+    else if (now - missingSince > 1600) fail('Dein Gesicht war ausserhalb des Bildes. Starte eine neue Runde.');
+    return;
+  }
+  if (!calib && missingSince !== null) startT += now - missingSince;
+  missingSince = null;
+  smile = ['mouthSmileLeft', 'mouthSmileRight']
+    .reduce((sum, name) => sum + (shapes.find(shape => shape.categoryName === name)?.score ?? 0), 0) / 2;
+  fill.style.width = (smile * 100) + '%';
+  if (calib) {
+    startT ||= now;
+    baseSum += smile; baseN++;
+    const seconds = (now - startT) / 1000;
+    timeEl.textContent = 'Neutral bleiben · ' + Math.max(0, 3 - seconds).toFixed(1) + ' s';
+    if (seconds >= 3 && baseN >= 12) {
+      if (baseSum / baseN > 0.55) {
+        fail('Dein Gesicht war bei der Kalibrierung zu wenig neutral. Versuche es erneut.');
+        return;
+      }
+      calib = false;
+      threshold = Math.max(0.28, baseSum / baseN + 0.15);
+      mark.style.left = threshold * 100 + '%';
+      startT = now;
+      gagTimer = setInterval(() => { if (missingSince === null) spawnGag(); }, 1400);
+    }
+    return;
+  }
+  const elapsed = (now - startT) / 1000;
+  timeEl.textContent = elapsed.toFixed(1) + ' s';
+  if (smile <= threshold) smileSince = null;
+  else {
+    smileSince ??= now;
+    if (now - smileSince >= 130) lose(elapsed);
+  }
 }
-function lose(el) {
-  running = false; cancelAnimationFrame(rafId); clearInterval(gagTimer);
-  const best = +(localStorage.getItem(BEST_KEY) || 0);
-  if (el > best) localStorage.setItem(BEST_KEY, String(el));
-  const shown = Math.max(best, el);
-  bestEl.textContent = 'Best: ' + shown.toFixed(1) + ' s';
+function lose(elapsed) {
+  stop();
+  if (elapsed > best) {
+    best = elapsed;
+    try { localStorage.setItem(BEST_KEY, String(best)); } catch {}
+  }
+  renderBest();
   overlay.classList.remove('hidden');
-  overlay.querySelector('.logo').textContent = '😹';
-  overlay.querySelector('h1').textContent = 'Verloren!';
-  ovText.innerHTML = 'Du hast <b>' + el.toFixed(1) + ' s</b> durchgehalten.<br>Best: <b>' + shown.toFixed(1) + ' s</b>';
-  startBtn.textContent = 'Nochmal!'; startBtn.disabled = false;
+  overlay.querySelector('h1').textContent = 'Erwischt!';
+  ovText.textContent = 'Du hast ' + elapsed.toFixed(1) + ' s durchgehalten. Rekord: ' + best.toFixed(1) + ' s.';
+  startBtn.textContent = 'Noch eine Runde';
+  startBtn.disabled = false;
+  startBtn.focus();
 }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && (running || startBtn.disabled)) fail('Die Runde wurde beim Verlassen der Seite beendet.');
+});
+window.addEventListener('pagehide', () => {
+  if (running || startBtn.disabled) fail('Die Runde wurde beim Verlassen der Seite beendet.');
+});
 startBtn.addEventListener('click', start);
 </script>
 </body>
